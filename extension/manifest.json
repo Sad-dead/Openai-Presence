@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "OpenAI Presence",
+  "version": "1.0.0",
+  "description": "Connect the active ChatGPT tab to your local Discord presence companion.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAorPj/CA23CTDBDiXpkcRtr5RdUh7VSiq3qIbJFMyqGzRaMUXcmuPr3Ygrrnd8JDGzOUsVsksKbsO5qc7oTAN9ekkoJBTU3Ju81GO8O36Gxoys9VNt+UvjZRq7qwPo2jphwCBK1sGXVySCtpmZXTEy0FDGtDQrCIQoMf8DhvLD7KYPYB7GIGi5GKg4VHQWqPPc7dnnXZTAWFxcL5/6OIRi/s81xmA7YFBk5CmkXg3sNsa0RVcJB7s1dzpoJ0d7qoDPclGxFRVhgWuvsiGM1q+nK0awf/81xDFhgPLaEdd6Axy9uNRLtXDsT6teUD/wqQdPsEWHBDXaofFPD6qTvhJEQIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "detect.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
