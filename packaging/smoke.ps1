@@ -7,7 +7,28 @@ function Run-Setup($exe) {
     $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $log + '"'
     $p = Start-Process -PassThru -WindowStyle Hidden -FilePath $exe -ArgumentList $arguments
     if (!$p.WaitForExit(90000)) { throw 'Setup timed out' }
-    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-String 'Presence script started=|Installation process succeeded|Installation process failed|Error message:' | ForEach-Object { Write-Host $_.Line }; [IO.File]::Delete($log) }
+    # Inno's uninstaller can launch a temporary child and return from the original
+    # executable before the child closes its log. Wait for that real completion.
+    $logText = $null
+    for ($attempt = 0; $attempt -lt 150; $attempt++) {
+        $stream = $null
+        $reader = $null
+        try {
+            $stream = [IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+            $reader = [IO.StreamReader]::new($stream)
+            $logText = $reader.ReadToEnd()
+            break
+        } catch [IO.IOException] {
+            Start-Sleep -Milliseconds 200
+        } finally {
+            if ($reader) { $reader.Dispose() }
+            if ($stream) { $stream.Dispose() }
+        }
+    }
+    if ($null -eq $logText) { throw 'Setup or uninstall child did not close its diagnostic log.' }
+    $logText -split "\r?\n" | Select-String 'Presence script started=|Installation process succeeded|Installation process failed|Error message:' | ForEach-Object { Write-Host $_.Line }
+    if ($logText -notmatch 'Presence script started=True; exit=0') { throw 'Setup maintenance script did not report success.' }
+    # The log remains in the isolated runner temporary directory for diagnostics.
     if ($p.ExitCode) { throw "Setup returned $($p.ExitCode)" }
 }
 $zip = (Resolve-Path "$PSScriptRoot\..\dist\OpenAIPresence-Windows-Portable.zip").Path
@@ -42,8 +63,15 @@ Assert-PublicStartup $false
 if ((Get-FileHash -LiteralPath $settingsFile).Hash -ne $disabledHash) { throw 'Portable upgrade modified settings' }
 $sentinel = Join-Path $publicDir 'user-file.txt'
 [IO.File]::WriteAllText($sentinel,'preserve')
-Run-Setup (Join-Path $publicDir 'Setup\unins000.exe')
-if (!(Test-Path $sentinel) -or !(Test-Path $settingsFile) -or (Test-Path $program) -or (Test-Path $watcher) -or (Test-Path $link)) { throw 'Unexpected uninstall result' }
+$uninstaller = Join-Path $publicDir 'Setup\unins000.exe'
+Run-Setup $uninstaller
+$removedPaths = @($program,$watcher,$link,$marker,$receipt,$uninstaller)
+for ($attempt = 0; $attempt -lt 150; $attempt++) {
+    if (!@($removedPaths | Where-Object { Test-Path -LiteralPath $_ }).Count) { break }
+    Start-Sleep -Milliseconds 200
+}
+if (!(Test-Path -LiteralPath $sentinel) -or !(Test-Path -LiteralPath $settingsFile) -or @($removedPaths | Where-Object { Test-Path -LiteralPath $_ }).Count) { throw 'Unexpected uninstall result' }
+if ((Get-FileHash -LiteralPath $settingsFile).Hash -ne $disabledHash) { throw 'Uninstall changed retained settings' }
 Assert-PublicStartup $false
 foreach ($key in Get-HostKeys) { if (Test-Path $key) { throw 'Browser registration left behind' } }
 [IO.File]::Delete($sentinel)
