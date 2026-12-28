@@ -10,6 +10,7 @@ $runName = 'OpenAI Presence Public Watcher'
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenAI Presence Public.lnk'
 $manifest = Join-Path $publicDir 'native.json'
 $marker = Join-Path $publicDir 'public-edition.marker'
+$receipt = Join-Path $publicDir 'install-result.json'
 $identity = 'OpenAI-Presence-public-install-v1'
 $files = @('openai-presence.exe','openai-presence-watcher.exe','extension\detect.js','extension\worker.js','extension\manifest.json','extension\id.txt','artwork\chatgpt.png','artwork\codex.png','artwork\presence.ico','README.md','LICENSE','THIRD-PARTY-NOTICES.md','install.ps1','uninstall.ps1','maintenance.ps1','startup.ps1')
 
@@ -58,6 +59,16 @@ function Remove-PublicTask {
             Stop-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction Stop
         }
         Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false -ErrorAction Stop
+        # Confirm via the scheduler; fall back to its native command if the task persists.
+        for ($attempt = 0; $attempt -lt 10; $attempt++) {
+            if (!(Get-PublicTask)) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        if (Get-PublicTask) {
+            $scheduler = Join-Path $env:SystemRoot 'System32\schtasks.exe'
+            & $scheduler /Delete /TN ('\' + $taskName) /F | Out-Null
+            if ($LASTEXITCODE -ne 0 -and (Get-PublicTask)) { throw 'Scheduled task deletion failed.' }
+        }
     }
 }
 function Assert-PublicStartup([bool]$Enabled) {
@@ -101,6 +112,7 @@ function Set-PublicStartup([bool]$Enabled) {
         Assert-PublicStartup $true
     } catch {
         # If task registration is unavailable, install exactly one owned Run entry.
+        $null = Assert-OwnedPublicRun
         Remove-PublicTask
         if (!(Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force | Out-Null }
         New-ItemProperty -LiteralPath $runKey -Name $runName -Value ('"' + $watcher + '"') -PropertyType String -Force -ErrorAction Stop | Out-Null
@@ -120,7 +132,7 @@ function Stop-PublicProcesses([string[]]$targets) {
 }
 function Confirm-PublicRoot {
     Assert-PlainPath $publicDir
-    foreach ($name in $files + @('native.json','maintenance.lock','public-edition.marker')) { Assert-PlainPath (Join-Path $publicDir $name) }
+    foreach ($name in $files + @('native.json','maintenance.lock','public-edition.marker','install-result.json')) { Assert-PlainPath (Join-Path $publicDir $name) }
     if (Test-Path $marker) {
         if ([IO.File]::ReadAllText($marker) -ne $identity) { throw 'Unknown installation marker.' }
     } elseif (Test-Path $publicDir) {

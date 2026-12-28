@@ -3,8 +3,11 @@ $ErrorActionPreference = 'Stop'
 if ((Test-Path $publicDir) -or (Test-Path $preferences)) { throw 'Use a clean public edition profile for the smoke test.' }
 $setup = (Resolve-Path "$PSScriptRoot\..\dist\OpenAIPresence-Windows-Setup.exe").Path
 function Run-Setup($exe) {
-    $p = Start-Process -PassThru -WindowStyle Hidden -FilePath $exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+    $log = Join-Path ([IO.Path]::GetTempPath()) ("presence-setup-" + [guid]::NewGuid() + '.log')
+    $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $log + '"'
+    $p = Start-Process -PassThru -WindowStyle Hidden -FilePath $exe -ArgumentList $arguments
     if (!$p.WaitForExit(90000)) { throw 'Setup timed out' }
+    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-String 'Presence script started=|Installation process succeeded|Installation process failed|Error message:' | ForEach-Object { Write-Host $_.Line }; [IO.File]::Delete($log) }
     if ($p.ExitCode) { throw "Setup returned $($p.ExitCode)" }
 }
 $zip = (Resolve-Path "$PSScriptRoot\..\dist\OpenAIPresence-Windows-Portable.zip").Path
@@ -16,6 +19,8 @@ foreach ($file in $files) {
 }
 Assert-PublicStartup $true
 Write-Output 'Initial startup registered.'
+$firstReceipt = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+if ($firstReceipt.startup -ne $true -or !$firstReceipt.nonce) { throw 'Initial install receipt invalid' }
 foreach ($key in Get-HostKeys) { if ((Get-Item $key).GetValue('') -ne $manifest) { throw 'Host registration missing' } }
 if (!(Test-Path $link)) { throw 'Start shortcut missing' }
 $settingsFile = Join-Path $preferences 'settings.json'
@@ -24,6 +29,10 @@ $disabledHash = (Get-FileHash -LiteralPath $settingsFile).Hash
 if ((Read-PublicStartupPreference $settingsFile) -ne $false) { throw 'Disabled preference fixture not written' }
 Run-Setup $setup
 if ((Get-FileHash -LiteralPath $settingsFile).Hash -ne $disabledHash) { throw 'Upgrade modified existing settings' }
+$secondReceipt = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+if ($secondReceipt.nonce -eq $firstReceipt.nonce) { throw 'Setup did not execute the new install script on upgrade' }
+Write-Output "Upgrade receipt: startup=$($secondReceipt.startup) task=$($secondReceipt.task) run=$($secondReceipt.run)"
+if ($secondReceipt.startup -ne $false -or $secondReceipt.task -or $secondReceipt.run) { throw 'Installer startup receipt disagrees with disabled preference' }
 Assert-PublicStartup $false
 if ((Read-PublicStartupPreference $settingsFile) -ne $false) { throw 'Upgrade enabled disabled startup preference' }
 Write-Output 'Disabled startup preserved across Setup upgrade.'

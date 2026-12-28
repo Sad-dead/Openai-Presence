@@ -11,6 +11,7 @@ UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
@@ -25,10 +26,16 @@ Source: "{#Payload}\*"; DestDir: "{tmp}\payload"; Flags: recursesubdirs deleteaf
 [Code]
 function Script(const Name, Extra: String): Boolean;
 var Code: Integer;
+    Started: Boolean;
 begin
-  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+  Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Name + '" ' + Extra,
-    '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+    '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Started then
+    Log('Presence script started=True; exit=' + IntToStr(Code))
+  else
+    Log('Presence script started=False; error=' + IntToStr(Code));
+  Result := Started and (Code = 0);
 end;
 procedure CurStepChanged(Step: TSetupStep);
 begin

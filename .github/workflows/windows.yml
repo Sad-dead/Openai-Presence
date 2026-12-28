@@ -28,6 +28,12 @@ jobs:
       - name: Verify startup preference logic
         shell: pwsh
         run: ./packaging/startup.test.ps1
+      - name: Verify real Windows startup registration
+        shell: pwsh
+        run: |
+          ./packaging/startup.integration.ps1
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./packaging/startup.integration.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell startup integration failed' }
       - name: Install Rust components
         run: rustup component add rustfmt clippy
       - name: Check, test, build, scan and package

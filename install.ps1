@@ -41,6 +41,8 @@ if (!(Test-Path -LiteralPath $settings)) {
 Set-PublicStartup $enabled
 Assert-PublicStartup $enabled
 if ((Read-PublicStartupPreference $settings) -ne $enabled) { throw 'Startup preference changed during installation.' }
+$result = @{ nonce = [guid]::NewGuid().ToString(); startup = $enabled; task = ($null -ne (Get-PublicTask)); run = ($null -ne (Get-PublicRunValue)) }
+[IO.File]::WriteAllText($receipt,($result | ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
 Remove-Item -LiteralPath $lock
 if ($enabled) { Start-Process -FilePath $watcher -WindowStyle Hidden }
 Write-Output 'Public edition installed.'

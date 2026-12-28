@@ -12,7 +12,7 @@ foreach ($key in Get-HostKeys) {
 if ((Test-Path $link) -and (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq $program) {
     Remove-Item -LiteralPath $link
 }
-foreach ($name in $files + @('native.json','public-edition.marker','maintenance.lock')) {
+foreach ($name in $files + @('native.json','public-edition.marker','maintenance.lock','install-result.json')) {
     $item = Join-Path $publicDir $name
     if (Test-Path -LiteralPath $item -PathType Leaf) { [IO.File]::Delete($item) }
 }
