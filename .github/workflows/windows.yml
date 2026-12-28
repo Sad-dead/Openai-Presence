@@ -25,6 +25,9 @@ jobs:
           }
       - name: Verify browser privacy
         run: node --test extension/detect.test.js
+      - name: Verify startup preference logic
+        shell: pwsh
+        run: ./packaging/startup.test.ps1
       - name: Install Rust components
         run: rustup component add rustfmt clippy
       - name: Check, test, build, scan and package

@@ -3,8 +3,6 @@ Confirm-PublicRoot
 Assert-PlainPath $preferences
 $settings = Join-Path $preferences 'settings.json'
 Assert-PlainPath $settings
-$enabled = $true
-if (Test-Path $settings) { $enabled = [bool]((Get-Content $settings -Raw | ConvertFrom-Json).startup) }
 foreach ($name in $files) {
     if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name) -PathType Leaf)) { throw "Missing package file: $name" }
 }
@@ -18,6 +16,9 @@ if ((Test-Path $link) -and $shell.CreateShortcut($link).TargetPath -ne $program)
 $lock = Join-Path $publicDir 'maintenance.lock'
 [IO.File]::WriteAllText($lock,$identity)
 Stop-PublicProcesses @($watcher,$program)
+# Read the durable preference after stopping the old engine, not before.
+$enabled = Read-PublicStartupPreference $settings
+Write-Output "Applying startup preference: $enabled"
 if ($PSScriptRoot -ne $publicDir) {
     foreach ($name in $files) {
         $dest = Join-Path $publicDir $name
@@ -33,11 +34,13 @@ foreach ($key in Get-HostKeys) { New-Item -Path $key -Value $manifest -Force | O
 $shortcut = $shell.CreateShortcut($link)
 $shortcut.TargetPath = $program
 $shortcut.Save()
-Set-PublicStartup $enabled
-if (!(Test-Path $settings)) {
+if (!(Test-Path -LiteralPath $settings)) {
     [IO.Directory]::CreateDirectory($preferences) | Out-Null
     [IO.File]::WriteAllText($settings,'{"startup":true}')
 }
+Set-PublicStartup $enabled
+Assert-PublicStartup $enabled
+if ((Read-PublicStartupPreference $settings) -ne $enabled) { throw 'Startup preference changed during installation.' }
 Remove-Item -LiteralPath $lock
 if ($enabled) { Start-Process -FilePath $watcher -WindowStyle Hidden }
 Write-Output 'Public edition installed.'

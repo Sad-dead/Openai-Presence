@@ -22,33 +22,90 @@ function Assert-PlainPath([string]$path) {
     }
 }
 function Get-PublicTask {
-    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    if ($task -and ($task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ne $watcher)) {
-        throw 'Conflicting scheduled task.'
-    }
-    $task
-}
-function Set-PublicStartup([bool]$enabled) {
-    try { $existing = Get-ItemPropertyValue -LiteralPath $runKey -Name $runName -ErrorAction Stop } catch { $existing = $null }
-    $quoted = '"' + $watcher + '"'
-    if ($existing -and $existing -ne $quoted) { throw 'Conflicting startup entry.' }
-    $task = Get-PublicTask
-    if ($enabled) {
-        try {
-            $action = New-ScheduledTaskAction -Execute $watcher
-            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
-            $options = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-            Register-ScheduledTask -TaskName $taskName -User $sid -RunLevel Limited -Action $action -Trigger $trigger -Settings $options -Force -ErrorAction Stop | Out-Null
-        } catch {
-            if (!(Test-Path $runKey)) { New-Item -Path $runKey | Out-Null }
-            New-ItemProperty $runKey $runName $quoted -PropertyType String -Force | Out-Null
-            return
+    $tasks = @(Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue)
+    if ($tasks.Count -gt 1) { throw 'Conflicting scheduled tasks.' }
+    if ($tasks.Count -eq 1) {
+        $task = $tasks[0]
+        if ($task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ne $watcher) {
+            throw 'Conflicting scheduled task.'
         }
-    } else {
-        $registered = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-        if ($registered) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop }
+        return $task
     }
-    if ($existing) { Remove-ItemProperty -LiteralPath $runKey -Name $runName }
+}
+function Get-PublicRunValue {
+    if (!(Test-Path -LiteralPath $runKey)) { return $null }
+    $value = Get-ItemProperty -LiteralPath $runKey -ErrorAction Stop
+    $property = $value.PSObject.Properties[$runName]
+    if ($null -ne $property) { return [string]$property.Value }
+    return $null
+}
+function Assert-OwnedPublicRun {
+    $value = Get-PublicRunValue
+    if ($null -ne $value -and $value -cne ('"' + $watcher + '"')) {
+        throw 'Conflicting startup entry.'
+    }
+    return $value
+}
+function Remove-PublicRun {
+    if ($null -ne (Assert-OwnedPublicRun)) {
+        Remove-ItemProperty -LiteralPath $runKey -Name $runName -ErrorAction Stop
+    }
+}
+function Remove-PublicTask {
+    $task = Get-PublicTask
+    if ($task) {
+        if ($task.State -eq 'Running') {
+            Stop-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction Stop
+        }
+        Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false -ErrorAction Stop
+    }
+}
+function Assert-PublicStartup([bool]$Enabled) {
+    # The Task Scheduler can take a moment to expose the result of unregistering.
+    for ($attempt = 0; $attempt -lt 25; $attempt++) {
+        $task = Get-PublicTask
+        $run = Assert-OwnedPublicRun
+        $hasTask = $null -ne $task
+        $hasRun = $null -ne $run
+        if (!$Enabled -and !$hasTask -and !$hasRun) { return }
+        if ($Enabled -and (($hasTask -and !$hasRun -and $task.State -ne 'Disabled') -or (!$hasTask -and $hasRun))) { return }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "Startup registration did not match preference: enabled=$Enabled task=$hasTask run=$hasRun"
+}
+function Read-PublicStartupPreference([string]$SettingsFile) {
+    if (!(Test-Path -LiteralPath $SettingsFile)) { return $true }
+    $data = Get-Content -LiteralPath $SettingsFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    $property = $data.PSObject.Properties['startup']
+    # An older or incomplete settings file must not silently opt the user in.
+    if ($null -eq $property) { return $false }
+    if ($property.Value -isnot [bool]) { throw 'Invalid startup preference.' }
+    return $property.Value
+}
+function Set-PublicStartup([bool]$Enabled) {
+    # Verify ownership before modifying either registration.
+    $null = Get-PublicTask
+    $null = Assert-OwnedPublicRun
+    if (!$Enabled) {
+        Remove-PublicTask
+        Remove-PublicRun
+        Assert-PublicStartup $false
+        return
+    }
+    try {
+        $action = New-ScheduledTaskAction -Execute $watcher
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
+        $options = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+        Register-ScheduledTask -TaskPath '\' -TaskName $taskName -User $sid -RunLevel Limited -Action $action -Trigger $trigger -Settings $options -Force -ErrorAction Stop | Out-Null
+        Remove-PublicRun
+        Assert-PublicStartup $true
+    } catch {
+        # If task registration is unavailable, install exactly one owned Run entry.
+        Remove-PublicTask
+        if (!(Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force | Out-Null }
+        New-ItemProperty -LiteralPath $runKey -Name $runName -Value ('"' + $watcher + '"') -PropertyType String -Force -ErrorAction Stop | Out-Null
+        Assert-PublicStartup $true
+    }
 }
 function Stop-PublicProcesses([string[]]$targets) {
     foreach ($target in $targets) {

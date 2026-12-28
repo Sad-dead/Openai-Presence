@@ -9,25 +9,33 @@ function Run-Setup($exe) {
 }
 $zip = (Resolve-Path "$PSScriptRoot\..\dist\OpenAIPresence-Windows-Portable.zip").Path
 $temp = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()))).FullName
-function Get-RunValue {
-    try { return Get-ItemPropertyValue -LiteralPath $runKey -Name $runName -ErrorAction Stop } catch { return $null }
-}
 Expand-Archive $zip $temp
 Run-Setup $setup
 foreach ($file in $files) {
     if ((Get-FileHash (Join-Path $publicDir $file)).Hash -ne (Get-FileHash (Join-Path $temp $file)).Hash) { throw "Installer/ZIP mismatch: $file" }
 }
-if (!(Get-PublicTask) -and !(Get-RunValue)) { throw 'Sign-in registration missing' }
+Assert-PublicStartup $true
+Write-Output 'Initial startup registered.'
 foreach ($key in Get-HostKeys) { if ((Get-Item $key).GetValue('') -ne $manifest) { throw 'Host registration missing' } }
 if (!(Test-Path $link)) { throw 'Start shortcut missing' }
 $settingsFile = Join-Path $preferences 'settings.json'
 [IO.File]::WriteAllText($settingsFile,'{"startup":false}')
+$disabledHash = (Get-FileHash -LiteralPath $settingsFile).Hash
+if ((Read-PublicStartupPreference $settingsFile) -ne $false) { throw 'Disabled preference fixture not written' }
 Run-Setup $setup
-if ((Get-PublicTask) -or (Get-RunValue)) { throw 'Upgrade enabled disabled startup' }
+if ((Get-FileHash -LiteralPath $settingsFile).Hash -ne $disabledHash) { throw 'Upgrade modified existing settings' }
+Assert-PublicStartup $false
+if ((Read-PublicStartupPreference $settingsFile) -ne $false) { throw 'Upgrade enabled disabled startup preference' }
+Write-Output 'Disabled startup preserved across Setup upgrade.'
+# Test the portable installer too, with the same condition.
+& (Join-Path $temp 'install.ps1')
+Assert-PublicStartup $false
+if ((Get-FileHash -LiteralPath $settingsFile).Hash -ne $disabledHash) { throw 'Portable upgrade modified settings' }
 $sentinel = Join-Path $publicDir 'user-file.txt'
 [IO.File]::WriteAllText($sentinel,'preserve')
 Run-Setup (Join-Path $publicDir 'Setup\unins000.exe')
 if (!(Test-Path $sentinel) -or !(Test-Path $settingsFile) -or (Test-Path $program) -or (Test-Path $watcher) -or (Test-Path $link)) { throw 'Unexpected uninstall result' }
+Assert-PublicStartup $false
 foreach ($key in Get-HostKeys) { if (Test-Path $key) { throw 'Browser registration left behind' } }
 [IO.File]::Delete($sentinel)
 Remove-EmptyDirectory $publicDir
