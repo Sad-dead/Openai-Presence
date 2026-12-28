@@ -5,6 +5,7 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuId, MenuItem},
     Icon, TrayIconBuilder, TrayIconEvent,
 };
+mod browser;
 mod discord;
 mod lifecycle;
 mod mode;
@@ -14,7 +15,6 @@ use std::sync::{
 };
 use std::{
     fs,
-    io::Read,
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -70,11 +70,8 @@ impl Default for Settings {
 fn settings_path() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("OpenAI Presence")
+        .join("OpenAI Presence Public")
         .join("settings.json")
-}
-fn browser_signal_path() -> PathBuf {
-    settings_path().with_file_name("browser-signal.json")
 }
 fn load() -> Settings {
     fs::read_to_string(settings_path())
@@ -156,12 +153,10 @@ pub fn activity(
     serde_json::to_value(Activity {
         details: if s.private {
             "Using OpenAI"
+        } else if codex {
+            &s.codex_text
         } else {
-            if codex {
-                &s.codex_text
-            } else {
-                &s.chat_text
-            }
+            &s.chat_text
         },
         state: (!parts.is_empty()).then(|| parts.join("  ·  ")),
         timestamps: (s.show_time && !s.private).then_some(Timestamps { start }),
@@ -184,6 +179,11 @@ pub fn activity(
 type SharedRuntime = Arc<Mutex<(Settings, bool, Option<Mode>, String, mode::Info)>>;
 fn payload(s: &Settings, m: Mode, i: &mode::Info, start: i64) -> serde_json::Value {
     let mut v = activity(s, m, i.model.as_deref(), i.effort.as_deref(), start);
+    if !s.private {
+        if let Some(action) = &i.browser_action {
+            v["details"] = serde_json::json!(action);
+        }
+    }
     if !s.private && s.show_processing && i.busy {
         v["details"] = serde_json::json!(if m == Mode::Codex {
             "Working on a task"
@@ -198,44 +198,32 @@ fn payload(s: &Settings, m: Mode, i: &mode::Info, start: i64) -> serde_json::Val
     v
 }
 fn engine_settings() -> Settings {
+    load()
+}
+
+fn startup(enable: bool) -> bool {
     use std::os::windows::process::CommandExt;
-    let mut s = load();
-    if let Ok(result) = std::process::Command::new(
-        std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/reg.exe"),
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(system) = std::env::var_os("SystemRoot") else {
+        return false;
+    };
+    std::process::Command::new(
+        PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
     )
     .creation_flags(0x08000000)
     .args([
-        "query",
-        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-        "/v",
-        "OpenAI Presence Watcher",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
     ])
-    .output()
-    {
-        s.startup = result.status.success();
-    }
-    s
-}
-fn startup(enable: bool) -> bool {
-    use std::os::windows::process::CommandExt;
-    let Ok(path) = std::env::current_exe() else {
-        return false;
-    };
-    let watcher = path.with_file_name("openai-presence-watcher.exe");
-    let mut cmd = std::process::Command::new(
-        std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/reg.exe"),
-    );
-    cmd.creation_flags(0x08000000).args([
-        if enable { "add" } else { "delete" },
-        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-        "/v",
-        "OpenAI Presence Watcher",
-        "/f",
-    ]);
-    if enable {
-        cmd.args(["/t", "REG_SZ", "/d", &format!("\"{}\"", watcher.display())]);
-    }
-    cmd.status().is_ok_and(|s| s.success())
+    .arg(exe.with_file_name("startup.ps1"))
+    .arg(if enable { "Enable" } else { "Disable" })
+    .status()
+    .is_ok_and(|status| status.success())
 }
 
 struct App {
@@ -271,7 +259,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.visuals_mut().override_text_color = Some(egui::Color32::from_rgb(232, 235, 230));
             ui.spacing_mut().item_spacing = egui::vec2(12., 9.);
-            ui.heading("OpenAI Presence");
+            ui.heading(concat!("OpenAI Presence ", env!("CARGO_PKG_VERSION")));
             ui.add_space(4.);
 
             ui.separator();
@@ -333,6 +321,8 @@ impl eframe::App for App {
                     ui.separator();
                     ui.monospace("ACTIVITY");
                     for (label, field) in [
+                        ("ChatGPT application ID", &mut self.settings.chat_id),
+                        ("Codex application ID", &mut self.settings.codex_id),
                         ("ChatGPT description", &mut self.settings.chat_text),
                         ("Codex description", &mut self.settings.codex_text),
                         ("Public Codex alias (optional)", &mut self.settings.alias),
@@ -370,21 +360,32 @@ impl eframe::App for App {
     }
 }
 fn main() {
+    if std::env::current_exe().is_ok_and(|p| p.with_file_name("maintenance.lock").exists()) {
+        return;
+    }
     if std::env::args()
         .nth(1)
         .is_some_and(|v| v.starts_with("chrome-extension://"))
     {
-        native_host();
+        if std::env::args().nth(1).as_deref()
+            == Some(concat!(
+                "chrome-extension://",
+                "kmalkhiakcnkejikecagjbgoepagaodk",
+                "/"
+            ))
+        {
+            browser::native_host();
+        }
         return;
     }
     if std::env::args().any(|s| s == "--settings") {
-        let Some(_guard) = lifecycle::singleton(r"Local\OpenAI.Presence.Settings") else {
+        let Some(_guard) = lifecycle::singleton(r"Local\OpenAI.Presence.Public.Settings") else {
             return;
         };
         settings_window();
         return;
     }
-    let Some(_guard) = lifecycle::singleton(r"Local\OpenAI.Presence.Companion") else {
+    let Some(_guard) = lifecycle::singleton(r"Local\OpenAI.Presence.Public.Companion") else {
         return;
     };
     let menu = Menu::new();
@@ -403,7 +404,7 @@ fn main() {
     let _tray = icon.and_then(|i| {
         TrayIconBuilder::new()
             .with_icon(i)
-            .with_tooltip("OpenAI Presence")
+            .with_tooltip("OpenAI Presence Public")
             .with_menu(Box::new(menu))
             .build()
             .ok()
@@ -437,43 +438,6 @@ fn settings_window() {
     );
 }
 
-fn native_host() {
-    let mut input = std::io::stdin().lock();
-    loop {
-        let mut header = [0u8; 4];
-        if input.read_exact(&mut header).is_err() {
-            break;
-        }
-        let length = u32::from_le_bytes(header) as usize;
-        if length == 0 || length > 4096 {
-            break;
-        }
-        let mut body = vec![0u8; length];
-        if input.read_exact(&mut body).is_err() {
-            break;
-        }
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
-            break;
-        };
-        let valid = value
-            .get("browser")
-            .and_then(|v| v.as_str())
-            .is_some_and(|v| v == "chrome" || v == "msedge")
-            && value.get("active").and_then(|v| v.as_bool()).is_some()
-            && value.get("action").and_then(|v| v.as_str()).is_some();
-        if !valid {
-            continue;
-        }
-        // Native messaging acknowledgement is deliberately empty. The desktop companion
-        // owns the Discord connection and the browser only needs a reliable host process.
-        let p = browser_signal_path();
-        let t = p.with_extension("tmp");
-        if let Ok(bytes) = serde_json::to_vec(&value) {
-            let _ = fs::write(&t, bytes);
-            let _ = fs::rename(t, p);
-        }
-    }
-}
 type Request = (Option<Settings>, Option<bool>);
 type Status = (Settings, bool, Option<Mode>, String, i64, mode::Info);
 fn exchange(request: &Request, app: &mut App) -> std::io::Result<()> {
@@ -578,15 +542,11 @@ fn start_runtime(state: SharedRuntime, start: i64) {
         .spawn(move || {
             let mut rpc = None::<discord::Discord>;
             let mut id = String::new();
-            let mut missing = 0;
-            let mut previous = String::new();
-            let mut last_activity =
-                None::<(Mode, Option<String>, Option<String>, bool, bool, bool)>;
-            let mut last_sent = std::time::Instant::now() - Duration::from_secs(15);
+            let mut missing_since = None;
             let mut current = None;
             loop {
                 match receive.recv_timeout(Duration::from_millis(900)) {
-                    Ok(sample) => current = Some(sample),
+                    Ok(sample) => current = sample,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                         if let Some(mut r) = rpc {
                             r.clear();
@@ -596,19 +556,26 @@ fn start_runtime(state: SharedRuntime, start: i64) {
                     _ => {}
                 }
                 let manual = stop.load(Ordering::Acquire);
-                if lifecycle::window().is_none() {
-                    missing += 1
+                let desktop = lifecycle::window().is_some();
+                let sample = if desktop {
+                    current.clone()
                 } else {
-                    missing = 0
+                    current = None;
+                    browser::current()
+                };
+                if desktop || sample.is_some() {
+                    missing_since = None;
+                } else {
+                    missing_since.get_or_insert_with(std::time::Instant::now);
                 }
-                if manual || missing >= 4 {
+                if manual || missing_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(3)) {
                     lifecycle::log("shutdown clearing activity");
                     if let Some(ref mut r) = rpc {
                         lifecycle::log(&r.clear());
                     }
                     std::process::exit(if manual { 42 } else { 0 })
                 }
-                if let Some((m, ref info)) = current {
+                if let Some((m, ref info)) = sample {
                     let (s, share, _, _, _) = state.lock().unwrap().clone();
                     let next = if m == Mode::Codex {
                         &s.codex_id
@@ -617,47 +584,28 @@ fn start_runtime(state: SharedRuntime, start: i64) {
                     };
                     if rpc.is_none() || id != *next {
                         if let Some(mut old) = rpc.take() {
-                            lifecycle::log(&format!("clear {id}: {}", old.clear()));
+                            old.clear();
                         }
                         id = next.clone();
-                        lifecycle::log(&format!("selector {m:?} -> {id}; start {start}"));
                         rpc = Some(discord::Discord::new(id.clone()));
-                        previous.clear();
                     }
-                    let signature = (
-                        m,
-                        info.model.clone(),
-                        info.effort.clone(),
-                        info.typing,
-                        info.busy,
-                        info.idle,
-                    );
-                    let status = if last_activity.as_ref() != Some(&signature)
-                        || last_sent.elapsed() >= Duration::from_secs(10)
-                    {
-                        last_activity = Some(signature);
-                        last_sent = std::time::Instant::now();
-                        let status = rpc
-                            .as_mut()
-                            .unwrap()
-                            .set((share && !id.is_empty()).then(|| payload(&s, m, info, start)));
-                        lifecycle::log(&format!(
-                            "activity {:?} model={:?} effort={:?} typing={} processing={} idle={}",
-                            m, info.model, info.effort, info.typing, info.busy, info.idle
-                        ));
-                        status
-                    } else {
-                        previous.clone()
-                    };
-                    if status != previous {
-                        lifecycle::log(&format!("RPC {id} {status}"));
-                        previous = status.clone();
-                    }
+                    let status = rpc
+                        .as_mut()
+                        .unwrap()
+                        .set((share && !id.is_empty()).then(|| payload(&s, m, info, start)));
                     let mut view = state.lock().unwrap();
                     view.2 = Some(m);
                     view.3 = status;
                     view.4 = info.clone();
                     view.4.pid = std::process::id();
+                } else {
+                    if let Some(mut old) = rpc.take() {
+                        old.clear();
+                    }
+                    let mut view = state.lock().unwrap();
+                    view.2 = None;
+                    view.3 = "Waiting for source".into();
+                    view.4 = mode::Info::default();
                 }
             }
         })

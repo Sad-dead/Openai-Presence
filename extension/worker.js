@@ -10,11 +10,11 @@ chrome.runtime.onConnect.addListener(port => {
     try {
       const [tab, win] = await Promise.all([chrome.tabs.get(sender.tab.id), chrome.windows.get(sender.tab.windowId)]);
       if (closed || revision !== sequence) return;
-      if (!tab || win.closed) { closeHost(); return; }
+      if (!tab.active || !win.focused || tab.windowId !== win.id || message.active !== true) { closeHost(); return; }
       if (!native) {
         if (Date.now() < retryAt) return;
         const connectedAt = Date.now();
-        native = chrome.runtime.connectNative('local.openai_presence');
+        native = chrome.runtime.connectNative('local.openai_presence_public');
         const current = native;
         current.onDisconnect.addListener(() => {
           void chrome.runtime.lastError;
@@ -24,8 +24,8 @@ chrome.runtime.onConnect.addListener(port => {
           retryAt = Date.now() + delay;
         });
       }
-      const {model, effort, action} = message;
-      native.postMessage({browser, active:true, model, effort, action});
+      const action = message.action === 'Generating a response' ? 'Generating a response' : 'Using ChatGPT';
+      native.postMessage({browser, active:true, model:'', effort:'', action});
     } catch { if (revision === sequence) closeHost(); }
   });
 });

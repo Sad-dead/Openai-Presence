@@ -22,6 +22,19 @@ impl Discord {
         for n in 0..10 {
             let path = format!(r"\\.\pipe\discord-ipc-{n}");
             if let Ok(f) = OpenOptions::new().read(true).write(true).open(path) {
+                use std::os::windows::io::AsRawHandle;
+                use windows::Win32::{
+                    Foundation::HANDLE,
+                    System::Pipes::{SetNamedPipeHandleState, PIPE_NOWAIT},
+                };
+                unsafe {
+                    SetNamedPipeHandleState(
+                        HANDLE(f.as_raw_handle()),
+                        Some(&PIPE_NOWAIT),
+                        None,
+                        None,
+                    )?;
+                }
                 self.pipe = Some(f);
                 break;
             }
@@ -65,6 +78,7 @@ impl Discord {
             json!({"cmd":"SET_ACTIVITY","args":{"pid":self.pid,"activity":activity},"nonce":nonce});
         if write_frame(p, 1, &payload).is_err() {
             self.pipe = None;
+            self.last = None;
             return "Discord reconnecting".into();
         }
         match acknowledgement(p, &nonce, activity.is_some().then_some(self.id.as_str())) {
@@ -75,6 +89,7 @@ impl Discord {
             }
             Err(_) => {
                 self.pipe = None;
+                self.last = None;
                 "Discord reconnecting".into()
             }
         }
@@ -85,10 +100,15 @@ impl Discord {
 }
 fn write_frame(p: &mut std::fs::File, op: i32, v: &Value) -> std::io::Result<()> {
     let b = serde_json::to_vec(v)?;
-    p.write_all(&op.to_le_bytes())?;
-    p.write_all(&(b.len() as i32).to_le_bytes())?;
-    p.write_all(&b)?;
-    p.flush()
+    let mut frame = Vec::with_capacity(8 + b.len());
+    frame.extend(op.to_le_bytes());
+    frame.extend((b.len() as i32).to_le_bytes());
+    frame.extend(b);
+    if p.write(&frame)? == frame.len() {
+        Ok(())
+    } else {
+        Err(std::io::ErrorKind::WriteZero.into())
+    }
 }
 fn read_frame(p: &mut std::fs::File) -> std::io::Result<(u32, Value)> {
     let mut h = [0u8; 8];
@@ -162,15 +182,27 @@ mod tests {
     #[ignore = "Publishes briefly to the local Discord desktop client"]
     fn live_acknowledged_switch() {
         let start = crate::now();
-        let s = crate::load();
-        for id in [&s.chat_id, &s.codex_id, &s.chat_id] {
+        // Local verification only. IDs arrive over stdin and never enter the repository or settings.
+        let ids: [String; 2] = serde_json::from_reader(std::io::stdin().lock())
+            .expect("two verification IDs on stdin");
+        for (product, id) in [
+            ("ChatGPT", &ids[0]),
+            ("Codex", &ids[1]),
+            ("ChatGPT", &ids[0]),
+        ] {
             let mut rpc = Discord::new(id.to_string());
             assert_eq!(
                 rpc.set(Some(
-                    json!({"details":"Verifying OpenAI Presence","timestamps":{"start":start}})
+                    json!({"details":format!("Verifying {product} presence"),"timestamps":{"start":start}})
                 )),
                 "Connected"
             );
+            if let Ok(seconds) = std::env::var("PRESENCE_VERIFY_HOLD_SECONDS") {
+                println!("Discord acknowledged {product}");
+                std::thread::sleep(std::time::Duration::from_secs(
+                    seconds.parse::<u64>().unwrap_or(0).min(120),
+                ));
+            }
             assert_eq!(rpc.clear(), "Connected");
         }
     }

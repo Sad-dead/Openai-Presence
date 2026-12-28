@@ -33,7 +33,10 @@ fn selector(a: &UIAutomation) -> Option<(UIElement, UIElement)> {
     Some((root, button))
 }
 fn read(button: &UIElement) -> Option<Mode> {
-    match button.get_name().ok()?.as_str() {
+    selected_mode(&button.get_name().ok()?)
+}
+fn selected_mode(label: &str) -> Option<Mode> {
+    match label {
         "Switch mode, current mode: ChatGPT" => Some(Mode::ChatGPT),
         "Switch mode, current mode: Codex" => Some(Mode::Codex),
         _ => None,
@@ -49,6 +52,45 @@ pub struct Info {
     pub busy: bool,
     pub typing: bool,
     pub idle: bool,
+    pub browser_action: Option<String>,
+}
+pub fn valid_model(label: &str) -> bool {
+    if !label.is_ascii() || label.len() > 48 {
+        return false;
+    }
+    let normalized = label.to_ascii_lowercase().replace(' ', "-");
+    let Some(version) = normalized
+        .strip_prefix("gpt-")
+        .or_else(|| normalized.strip_prefix("gpt"))
+        .or_else(|| normalized.strip_prefix('o'))
+    else {
+        return false;
+    };
+    let mut parts = version.split('-');
+    let number = parts.next().unwrap_or_default();
+    number
+        .split('.')
+        .all(|s| !s.is_empty() && s.len() <= 3 && s.bytes().all(|b| b.is_ascii_digit()))
+        && parts.all(|s| {
+            matches!(
+                s,
+                "mini"
+                    | "nano"
+                    | "pro"
+                    | "codex"
+                    | "thinking"
+                    | "instant"
+                    | "luna"
+                    | "astra"
+                    | "sol"
+            )
+        })
+}
+pub fn valid_effort(label: &str) -> bool {
+    matches!(
+        label.to_ascii_lowercase().as_str(),
+        "low" | "medium" | "high" | "extra high" | "xhigh" | "light"
+    )
 }
 fn controls(a: &UIAutomation, root: &UIElement) -> Vec<UIElement> {
     let Ok(condition) = a.create_property_condition(
@@ -99,11 +141,9 @@ fn metadata(a: &UIAutomation, buttons: &[UIElement]) -> Info {
                 })
             {
                 let candidate = fields.first().cloned().unwrap_or_default();
-                let has_model_shape = candidate.chars().any(|c| c.is_ascii_digit())
-                    && candidate.split_whitespace().count() <= 4;
-                if has_model_shape {
+                if valid_model(&candidate) {
                     info.model = Some(candidate);
-                    info.effort = fields.get(1).cloned();
+                    info.effort = fields.get(1).filter(|v| valid_effort(v)).cloned();
                 }
             }
         } else if class
@@ -136,7 +176,7 @@ fn editors(a: &UIAutomation, root: &UIElement) -> Vec<UIElement> {
         })
         .collect()
 }
-pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
+pub fn monitor(send: std::sync::mpsc::Sender<Option<(Mode, Info)>>) {
     let Ok(a) = UIAutomation::new() else { return };
     let mut delay = 200;
     loop {
@@ -183,7 +223,7 @@ pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
             let elapsed = clock.elapsed();
             if last.as_ref().map(|(m, _)| *m) != Some(mode) {
                 info = Info::default();
-                if send.send((mode, info.clone())).is_err() {
+                if send.send(Some((mode, info.clone()))).is_err() {
                     return;
                 }
                 refresh = std::time::Instant::now();
@@ -228,7 +268,7 @@ pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
                     || i.effort != info.effort
             }) {
                 last = Some((mode, info.clone()));
-                if send.send((mode, info.clone())).is_err() {
+                if send.send(Some((mode, info.clone()))).is_err() {
                     return;
                 }
             }
@@ -238,6 +278,9 @@ pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
                 (interval + 150).min(if subscribed { 650 } else { 450 })
             };
         }
+        if send.send(None).is_err() {
+            return;
+        }
         for e in bound {
             let _ = a.remove_automation_event_handler(
                 UIEventType::Text_TextChanged,
@@ -246,5 +289,41 @@ pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
             );
         }
         let _ = a.remove_property_changed_event_handler(&button, &handler);
+    }
+}
+
+#[cfg(test)]
+mod selector_tests {
+    use super::*;
+    #[test]
+    fn current_selector_supersedes_origin() {
+        let chat = "Switch mode, current mode: ChatGPT";
+        let code = "Switch mode, current mode: Codex";
+        for origin in [chat, code] {
+            assert!(selected_mode(origin).is_some());
+            for (current, expected) in [(chat, Mode::ChatGPT), (code, Mode::Codex)] {
+                assert_eq!(selected_mode(current), Some(expected));
+            }
+        }
+        assert_eq!(selected_mode("unknown"), None);
+    }
+    #[test]
+    fn known_model_and_effort_labels() {
+        for label in [
+            "GPT-5.6 Luna",
+            "GPT-6.2 Astra",
+            "GPT-6.2 Sol",
+            "GPT-5.2",
+            "o3",
+        ] {
+            assert!(valid_model(label), "valid model: {label}");
+        }
+        for label in ["Light", "High", "Extra high"] {
+            assert!(valid_effort(label), "valid effort: {label}");
+        }
+        for label in ["my prompt", "GPT-5.6 Luna private text", "GPT-5.6/secret"] {
+            assert!(!valid_model(label));
+        }
+        assert!(!valid_effort("private text"));
     }
 }

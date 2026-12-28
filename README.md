@@ -1,88 +1,49 @@
 # OpenAI Presence
 
-A lightweight, unofficial Windows companion that displays your ChatGPT and Codex activity in Discord using Rich Presence. Built in Rust with an independent headless engine and a graphical settings window that opens only when needed.
+[![Download for Windows](https://img.shields.io/badge/Download-latest_release-246d4b)](https://github.com/Sad-dead/Openai-Presence/releases/latest)
+![Windows x64](https://img.shields.io/badge/Windows-10%20%2F%2011-blue)
+![Rust](https://img.shields.io/badge/built_with-Rust-b7410e)
+[![MIT license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Sad-dead/Openai-Presence)](https://github.com/Sad-dead/Openai-Presence/releases)
+[![Windows CI](https://github.com/Sad-dead/Openai-Presence/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/Sad-dead/Openai-Presence/actions/workflows/windows.yml)
 
-![OpenAI Presence artwork](artwork/chatgpt.png)
+Show ChatGPT or Codex on your Discord profile while using the Windows desktop app. A Rust watcher starts the tray companion when it finds the desktop window. The companion reads the current mode selector, maintains one session timestamp across mode changes, and clears activity when the session ends. Settings opens in a separate process.
 
-## Features
+## Install the public edition
 
-- Automatically detect the unified ChatGPT desktop application's current ChatGPT or Codex mode.
-- Display the detected model, reasoning effort, typing and processing activity when the application exposes reliable accessibility signals.
-- Preserve the elapsed session timer across mode changes and Discord reconnections.
-- Launch and stop the companion with the desktop application through a background watcher.
-- Run quietly in the Windows notification area; opening and closing Settings does not restart the engine.
-- Customize descriptions, Discord artwork, and privacy preferences locally.
-- Use Discord's local RPC connection; no Discord bot token or OpenAI API key is required.
+Use Windows 10 or 11 x64, the supported ChatGPT desktop app and a running Discord desktop client with activity sharing enabled. From the release assets, compare the download with `SHA256SUMS.txt` using `Get-FileHash`. Run the Windows Setup executable under your normal Windows account. These instructions describe the 2.0.1 package.
 
-## Requirements
+For the portable distribution, extract the entire ZIP. Run `openai-presence.exe` while ChatGPT is open, or run `install.ps1` to register the watcher, Start shortcut and browser host. Keep the watcher beside the companion. New installs enable sign-in startup. Change it under **Start watcher at sign-in**. Setup uses a per-user logon task where available and a per-user Run entry as fallback.
 
-- Windows 10 or 11 (x64)
-- Discord desktop, signed in with activity sharing enabled
-- ChatGPT desktop with the supported ChatGPT/Codex mode selector
+The public edition installs under `%LOCALAPPDATA%\Programs\OpenAI Presence Public`. Run Setup again to upgrade an existing public installation. Older copies using the shared “OpenAI Presence” directory require a side-by-side installation. Configure the new edition separately.
 
-The engine is designed for the unified Windows desktop application. Model, effort, and activity labels can change after ChatGPT updates; unsupported or unavailable metadata may be omitted.
+## Connect Discord
 
-## Install
+1. Create two applications in the [Discord Developer Portal](https://discord.com/developers/applications). Their display names determine what Discord shows for each mode.
+2. Copy each Application ID from General Information into the matching field in Settings. Both fields start empty. Double-click the public tray icon to open Settings.
+3. Upload the PNGs from `artwork` under the corresponding applications’ Rich Presence assets, using the keys `chatgpt` and `codex`.
+4. Enable Discord activity sharing and open a conversation. The visible mode selector controls which application publishes. Model and effort appear only for recognized composer labels. Stop-generation controls and focused editor change events supply processing and typing signals.
 
-Download the Windows ZIP from this repository's Releases when a release is available, or build it from source using the instructions below. The Windows build workflow also produces a package artifact.
+## Privacy and browser support
 
-1. Extract the ZIP to a folder.
-2. Run `install.ps1` in Windows PowerShell:
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-   ```
-3. Open ChatGPT and locate OpenAI Presence in the notification area. Choose **Open settings**.
-4. Configure your Discord Application IDs and artwork keys. The public edition has no personal Application IDs preconfigured.
+The desktop detector uses UI Automation events and periodically refreshes the composer controls. It does not read editor text. Privacy mode suppresses model, effort, alias and timestamp. A manually entered alias or description is public when sharing. Per-user settings live in `%LOCALAPPDATA%\OpenAI Presence Public`.
 
-The installer registers a per-user watcher through Windows startup. Make sure **OpenAI Presence Watcher** is enabled in Windows Startup Apps if you want it to start at sign-in. No administrator elevation is required for the normal per-user installation.
+**Experimental browser support** is available for Chrome and Edge. With the public edition installed, use **Load unpacked** on its `extension` directory and refresh ChatGPT. The worker accepts a focused top-level ChatGPT tab. Each native host writes only validated generic activity and browser family to a separate temporary signal; browser model and effort fields are always empty. The browser detector reads no document text, titles or conversation content. Closing the port removes that signal. The engine ignores signals older than nine seconds and prioritizes the desktop window. URLs, titles, conversations, workspace paths, cookies and authorization data are excluded from the protocol.
 
-## Configure Discord
+## Troubleshooting
 
-1. Visit the [Discord Developer Portal](https://discord.com/developers/applications).
-2. Create two applications, one named ChatGPT and another named Codex, or use names you have permission to use.
-3. Copy each **Application ID** from General Information into the corresponding Settings field.
-4. In **Rich Presence → Art Assets**, upload the corresponding PNG from `artwork/` or your own permitted artwork.
-5. Set the asset keys to match the uploaded names, such as `chatgpt` and `codex`.
-6. Save the settings and enable activity sharing in Discord.
+**Why is Discord blank?** Check the Application ID for the selected mode, Discord’s activity-sharing setting and the running desktop client. Inspect the connection status in Settings. A blank ID keeps that mode local. Discord controls profile rendering and asset propagation.
 
-Do not use or share bot tokens, client secrets, account passwords, or API keys. Empty Application IDs permit local detection without publishing that product to Discord.
+**Why is the model missing?** The detector omits unrecognized or hidden controls. Check that the composer and mode selector are visible in the supported desktop version.
 
-## Optional browser bridge
+**What happens when I quit?** Quit stops the engine. The watcher suppresses an immediate relaunch for the same desktop process. Closing Settings only closes the settings window.
 
-The repository also includes a Manifest V3 Chrome/Edge extension and native messaging bridge for ChatGPT. The desktop engine is the primary supported integration; browser-only behavior may require additional verification.
+## Build and verify
 
-After installation, open `chrome://extensions` or `edge://extensions`, enable Developer mode, and load the unpacked extension from `%LOCALAPPDATA%\Programs\OpenAI Presence\extension`.
-
-## Privacy
-
-The companion uses local Windows accessibility signals and reads only the relevant model/effort labels and interaction/processing indicators. The typing state does not require reading the composed text. It is not intended to collect prompts, conversation contents, source code, credentials, or private project paths.
-
-Settings are stored locally at `%LOCALAPPDATA%\OpenAI Presence\settings.json`. Diagnostic logs contain runtime status and activity metadata; review and redact them before sharing. Discord receives the activity fields you enable. You can disable model, effort, typing, processing, and other optional details in Settings.
-
-## Build from source
-
-Install [Rust](https://rust-lang.org/tools/install/) with the stable Windows MSVC toolchain, [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with Desktop development with C++ and the Windows SDK, and [Git](https://git-scm.com/).
-
-From the repository root:
-
-```powershell
-cargo fmt --all -- --check
-cargo clippy --locked --bins -- -D warnings
-cargo test --locked
-cargo build --release --locked
-.\build-rust.ps1
-```
-
-The build script creates `dist\OpenAIPresence-Rust-Windows.zip` and a SHA-256 checksum. The two main programs are `openai-presence.exe` and `openai-presence-watcher.exe`. The background engine and optional settings mode share an executable but the engine does not launch the graphical interface.
-
-The binaries are unsigned. Download only from a trusted build or compile the source yourself. The automated Windows workflow checks formatting, lints, tests, and compilation; live Discord and desktop accessibility behavior still require manual testing.
+Install stable Rust for the MSVC target, Visual Studio C++ Build Tools with the Windows SDK, and Inno Setup 6. Run `.\build-rust.ps1` at the repository root on Windows x64. It checks formatting, lints all targets, tests the locked dependencies, builds the Rust binaries, scans the staging files, and produces the installer, portable ZIP and checksums in `dist`. Run `.\packaging\smoke.ps1` in a clean Windows profile to compare the packaged payloads and exercise installation and removal.
 
 ## Uninstall
 
-Quit the companion from its tray menu, close the watcher and optional browser extension, and run `uninstall.ps1`. To remove personal settings as well, use `-PurgeSettings`.
+Use **Installed apps → OpenAI Presence Public → Uninstall** for Setup installations. Settings are retained by default. The interactive uninstaller offers to remove them. For a script installation, run its `uninstall.ps1`, optionally with `-PurgeSettings`. Remove the unpacked extension from the browser.
 
-## License and attribution
-
-Original project code is licensed under the [MIT License](LICENSE). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for reference and dependency attribution.
-
-This project is unofficial and is not affiliated with, endorsed by, or sponsored by OpenAI, ChatGPT, Codex, or Discord.
+This is an unofficial project, independent of OpenAI and Discord. See [MIT license](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md).

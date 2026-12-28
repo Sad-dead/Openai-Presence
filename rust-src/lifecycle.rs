@@ -32,7 +32,7 @@ pub fn singleton(name: &str) -> Option<OwnedHandle> {
 }
 #[allow(dead_code)]
 pub fn companion_running() -> bool {
-    let name: Vec<_> = r"Local\OpenAI.Presence.Companion"
+    let name: Vec<_> = r"Local\OpenAI.Presence.Public.Companion"
         .encode_utf16()
         .chain(Some(0))
         .collect();
@@ -82,7 +82,7 @@ pub fn window() -> Option<(isize, u32)> {
 }
 pub fn log(event: &str) {
     if let Some(dir) = dirs::data_local_dir() {
-        let dir = dir.join("OpenAI Presence");
+        let dir = dir.join("OpenAI Presence Public");
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)

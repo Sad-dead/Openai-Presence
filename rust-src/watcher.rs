@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 fn main() {
-    let Some(_lock) = lifecycle::singleton(r"Local\OpenAI.Presence.Watcher") else {
+    let Some(_lock) = lifecycle::singleton(r"Local\OpenAI.Presence.Public.Watcher") else {
         return;
     };
     let Ok(path) = std::env::current_exe() else {
@@ -17,6 +17,9 @@ fn main() {
     let mut suppressed = None;
     let mut previous = None;
     loop {
+        if path.with_file_name("maintenance.lock").exists() {
+            return;
+        }
         let current = lifecycle::window().map(|(_, p)| p);
         if previous != current {
             lifecycle::log(if current.is_some() {

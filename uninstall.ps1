@@ -1,23 +1,28 @@
 param([switch]$PurgeSettings)
-$ErrorActionPreference='Stop'
-$dest=Join-Path $env:LOCALAPPDATA 'Programs\OpenAI Presence'
-if(Get-Process OpenAIPresence -ErrorAction SilentlyContinue){throw 'Quit OpenAI Presence from its tray menu and disable the extension before uninstalling.'}
-foreach($browser in 'Google\Chrome','Microsoft\Edge'){
- $key="HKCU:\Software\$browser\NativeMessagingHosts\local.openai_presence"
- if(Test-Path $key){Remove-Item -LiteralPath $key}
+. "$PSScriptRoot\maintenance.ps1"
+Confirm-PublicRoot
+if (!(Test-Path $marker)) { throw 'Public installation marker is missing.' }
+$lock = Join-Path $publicDir 'maintenance.lock'
+[IO.File]::WriteAllText($lock,$identity)
+Set-PublicStartup $false
+Stop-PublicProcesses @($watcher,$program)
+foreach ($key in Get-HostKeys) {
+    if ((Test-Path $key) -and (Get-Item $key).GetValue('') -eq $manifest) { Remove-Item -LiteralPath $key }
 }
-Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OpenAI Presence' -ErrorAction SilentlyContinue
-Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OpenAI Presence Watcher' -ErrorAction SilentlyContinue
-$link=Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenAI Presence.lnk'
-if(Test-Path $link){Remove-Item -LiteralPath $link}
-function Remove-AppDirectory($path,$parent,$leaf){
- if(Test-Path -LiteralPath $path){
-  $resolved=(Resolve-Path -LiteralPath $path).ProviderPath
-  if($resolved -ne [IO.Path]::Combine((Resolve-Path -LiteralPath $parent).ProviderPath,$leaf)){throw 'Unexpected installation directory'}
-  if((Get-Item -LiteralPath $resolved).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected linked directory'}
-  Remove-Item -LiteralPath $resolved -Recurse -Force
- }
+if ((Test-Path $link) -and (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq $program) {
+    Remove-Item -LiteralPath $link
 }
-Remove-AppDirectory $dest (Join-Path $env:LOCALAPPDATA 'Programs') 'OpenAI Presence'
-if($PurgeSettings){Remove-AppDirectory (Join-Path $env:LOCALAPPDATA 'OpenAI Presence') $env:LOCALAPPDATA 'OpenAI Presence'}
-Write-Output 'Uninstalled. Remove the unpacked extension in your browser.'
+foreach ($name in $files + @('native.json','public-edition.marker','maintenance.lock')) {
+    $item = Join-Path $publicDir $name
+    if (Test-Path -LiteralPath $item -PathType Leaf) { [IO.File]::Delete($item) }
+}
+foreach ($name in 'extension','artwork') { Remove-EmptyDirectory (Join-Path $publicDir $name) }
+Remove-EmptyDirectory $publicDir
+if ($PurgeSettings) {
+    foreach ($name in 'settings.json','settings.json.tmp','runtime.log') {
+        $item = Join-Path $preferences $name
+        Assert-PlainPath $item
+        if (Test-Path -LiteralPath $item -PathType Leaf) { [IO.File]::Delete($item) }
+    }
+    Remove-EmptyDirectory $preferences
+}
