@@ -1,0 +1,89 @@
+name: Bug report
+description: Report a reproducible issue in OpenAI Presence for Windows.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [setup guide](https://github.com/Sad-dead/Openai-Presence/blob/main/docs/SETUP.md) and [existing issues](https://github.com/Sad-dead/Openai-Presence/issues) first. For setup questions, use Discussions. For security issues, use [private reporting](https://github.com/Sad-dead/Openai-Presence/security/advisories).
+        **This issue is public.** Never include prompts, conversation titles, IDs, tokens, settings files, private paths or full desktop captures.
+  - type: input
+    id: presence-version
+    attributes:
+      label: OpenAI Presence version
+      placeholder: "e.g. v2.0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation method
+      options:
+        - Windows Setup
+        - Portable ZIP
+        - Built from source
+        - Other or unknown
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows, ChatGPT and Discord versions
+      description: Include Windows edition/build and the versions you can find; say unknown when necessary.
+      placeholder: Windows 11 x64; ChatGPT ...; Discord ...
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected area
+      options:
+        - ChatGPT desktop mode
+        - Codex desktop mode
+        - Mode switching
+        - Discord connection or artwork
+        - Session timer or activity details
+        - Startup, settings, or tray
+        - Installation, upgrade, or uninstall
+        - Browser extension (experimental)
+        - Performance or other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Provide numbered steps and how often this happens.
+      placeholder: |
+        1. Open the desktop application.
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the observed status and whether restarting changes it.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Optional redacted diagnostics
+      description: Paste only relevant, sanitized status text or a cropped activity card. Do not attach a full log or settings file.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked existing issues and the setup guide.
+          required: true
+        - label: I removed private data and am not reporting a security vulnerability publicly.
+          required: true

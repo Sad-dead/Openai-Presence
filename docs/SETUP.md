@@ -107,4 +107,4 @@ To update, download and run the latest matching Setup executable again. Settings
 
 ## Need help?
 
-Check the [troubleshooting table](../README.md#troubleshooting), [open issues](https://github.com/Sad-dead/Openai-Presence/issues), or [create a new issue](https://github.com/Sad-dead/Openai-Presence/issues/new/choose). For security issues, follow the [security policy](../SECURITY.md).
+Check the [troubleshooting table](../README.md#troubleshooting) and [support guide](../SUPPORT.md). Ask setup questions in [Discussions](https://github.com/Sad-dead/Openai-Presence/discussions); for reproducible bugs, search [open issues](https://github.com/Sad-dead/Openai-Presence/issues) and use the [issue forms](https://github.com/Sad-dead/Openai-Presence/issues/new/choose). For security issues, follow the [security policy](../SECURITY.md).
