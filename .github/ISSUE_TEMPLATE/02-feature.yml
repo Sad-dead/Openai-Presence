@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest a useful, privacy-conscious improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/Sad-dead/Openai-Presence/blob/main/ROADMAP.md) and [existing issues](https://github.com/Sad-dead/Openai-Presence/issues) first. Early ideas and open-ended questions are welcome in [Discussions](https://github.com/Sad-dead/Openai-Presence/discussions).
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Problem or use case
+      description: What are you trying to accomplish, and what is missing?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe how the improvement should work from a user's perspective.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Privacy, compatibility and performance
+      description: Consider new data, permissions, background resource use, and behavior in both modes.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked for similar requests and removed personal data.
+          required: true

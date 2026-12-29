@@ -87,7 +87,7 @@ For vulnerability reports, see [Security policy](SECURITY.md).
 | Activity stops after clicking Quit | Quit stops the engine and suppresses an immediate relaunch for the same ChatGPT process. Reopen ChatGPT to begin a new session. Closing Settings does not stop the engine. |
 | App doesn't start at sign-in | Check **Start watcher at sign-in** in Settings and see the [setup guide](docs/SETUP.md#startup-and-updates). |
 
-If you still need help, [report an issue](https://github.com/Sad-dead/Openai-Presence/issues/new/choose). Include your app and Windows versions, what happened, and redacted diagnostics. Never post your prompts, private paths, or credentials.
+If you still need help, check the [support guide](SUPPORT.md) or ask in [Discussions](https://github.com/Sad-dead/Openai-Presence/discussions). For reproducible bugs and concrete feature requests, use the [issue forms](https://github.com/Sad-dead/Openai-Presence/issues/new/choose). Include your app and Windows versions, what happened, and redacted diagnostics. Never post your prompts, private paths, IDs, or credentials.
 
 ## Build from source
 
@@ -102,7 +102,8 @@ This checks formatting, lints all targets, tests locked dependencies, builds the
 ## Project
 
 - [Changelog](CHANGELOG.md) · [Releases](https://github.com/Sad-dead/Openai-Presence/releases)
-- [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Maintenance and releases](docs/MAINTENANCE.md)
+- [Discussions](https://github.com/Sad-dead/Openai-Presence/discussions) · [Support](SUPPORT.md) · [Roadmap](ROADMAP.md) · [Issue forms](https://github.com/Sad-dead/Openai-Presence/issues/new/choose)
+- [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md) · [Maintenance and releases](docs/MAINTENANCE.md)
 - [MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
 
 OpenAI Presence is an independent, unofficial project. OpenAI, ChatGPT, Codex and Discord are names of their respective owners. No affiliation or endorsement is implied.

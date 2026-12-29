@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and setup help
+    url: https://github.com/Sad-dead/Openai-Presence/discussions
+    about: Ask the community for help before filing a bug.
+  - name: Installation guide
+    url: https://github.com/Sad-dead/Openai-Presence/blob/main/docs/SETUP.md
+    about: Instructions for Discord application IDs, artwork, startup, and removal.
+  - name: Report a security vulnerability privately
+    url: https://github.com/Sad-dead/Openai-Presence/security/advisories
+    about: Use Report a vulnerability instead of creating a public issue.
