@@ -102,7 +102,7 @@ This checks formatting, lints all targets, tests locked dependencies, builds the
 ## Project
 
 - [Changelog](CHANGELOG.md) · [Releases](https://github.com/Sad-dead/Openai-Presence/releases)
-- [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md)
+- [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Maintenance and releases](docs/MAINTENANCE.md)
 - [MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
 
 OpenAI Presence is an independent, unofficial project. OpenAI, ChatGPT, Codex and Discord are names of their respective owners. No affiliation or endorsement is implied.

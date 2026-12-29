@@ -2,32 +2,55 @@ name: Tagged release
 on:
   push:
     tags: ['v[0-9]*']
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: tagged-release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  verify:
-    uses: ./.github/workflows/windows.yml
-    secrets: inherit
-  publish:
+  inspect:
     runs-on: windows-latest
-    needs: verify
-    permissions:
-      contents: write
+    timeout-minutes: 10
+    outputs:
+      publish: ${{ steps.inspect.outputs.publish }}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: Windows-${{ github.sha }}
-          path: verified
-      - name: Publish verified assets
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check tag and existing release
+        id: inspect
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           VERIFIED_SHA: ${{ vars.RELEASE_VERIFIED_SHA }}
-        run: |
-          if ($env:VERIFIED_SHA -cne $env:GITHUB_SHA) { throw 'Manual Windows and Discord verification required for this commit.' }
-          Set-Location verified
-          foreach ($line in Get-Content SHA256SUMS.txt) {
-            $hash, $file = $line -split '  ',2
-            if ((Get-FileHash -LiteralPath $file).Hash -ne $hash) { throw 'Checksum mismatch' }
-          }
-          gh release create $env:GITHUB_REF_NAME --verify-tag --repo $env:GITHUB_REPOSITORY --generate-notes OpenAIPresence-Windows-Setup.exe OpenAIPresence-Windows-Portable.zip SHA256SUMS.txt
+        run: ./.github/scripts/release-guard.ps1 -Mode Inspect
+  verify:
+    needs: inspect
+    if: needs.inspect.outputs.publish == 'true'
+    uses: ./.github/workflows/windows.yml
+    secrets:
+      PRESENCE_SCAN_IDENTIFIERS: ${{ secrets.PRESENCE_SCAN_IDENTIFIERS }}
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs: [inspect, verify]
+    if: needs.inspect.outputs.publish == 'true'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Windows-${{ github.sha }}
+          path: verified
+      - name: Publish verified assets without overwriting releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_SHA: ${{ vars.RELEASE_VERIFIED_SHA }}
+        run: ./.github/scripts/release-guard.ps1 -Mode Publish -Directory verified
