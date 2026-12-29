@@ -4,7 +4,46 @@ updates:
     directory: /
     schedule:
       interval: weekly
+      day: monday
+    open-pull-requests-limit: 4
+    commit-message:
+      prefix: "deps"
+    # 0.x minor bumps can break APIs. Keep them for coordinated manual migrations.
+    # These allow.update-types rules apply to version updates, not security updates.
+    allow:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-patch"]
+      - dependency-name: "serde"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "serde_json"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "dirs"
+        update-types: ["version-update:semver-minor"]
+    groups:
+      egui-stack:
+        applies-to: version-updates
+        patterns: ["eframe", "egui"]
+        update-types: ["patch"]
+      windows-integration:
+        applies-to: version-updates
+        patterns: ["windows", "uiautomation", "tray-icon", "winresource"]
+        update-types: ["patch"]
+      serialization-and-paths:
+        applies-to: version-updates
+        patterns: ["serde", "serde_json", "dirs"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "ci"
+    allow:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
+    groups:
+      actions-maintenance:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

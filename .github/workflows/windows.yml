@@ -5,11 +5,18 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    secrets:
+      PRESENCE_SCAN_IDENTIFIERS:
+        required: false
 permissions:
   contents: read
+concurrency:
+  group: windows-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 jobs:
   check:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,6 +30,9 @@ jobs:
             $package = (cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json).packages[0]
             if ($env:GITHUB_REF_NAME -cne "v$($package.version)") { throw 'Tag/version mismatch' }
           }
+      - name: Verify release guard
+        shell: pwsh
+        run: ./.github/scripts/release-guard.tests.ps1
       - name: Verify browser privacy
         run: node --test extension/detect.test.js
       - name: Verify startup preference logic
