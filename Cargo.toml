@@ -11,7 +11,7 @@ egui = "0.31"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_Com", "Win32_UI_Accessibility"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_Com", "Win32_UI_Accessibility"] }
 uiautomation = { version = "0.20", features = ["event"] }
 tray-icon = "0.19"
 image = "0.25"
