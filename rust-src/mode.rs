@@ -7,10 +7,26 @@ use uiautomation::{
     types::{ControlType, TreeScope, UIProperty},
     UIAutomation,
 };
-fn selector(a: &UIAutomation) -> Option<(UIElement, UIElement)> {
-    let (h, _) = crate::lifecycle::window()?;
-
-    let root = a.element_from_handle(h.into()).ok()?;
+// Keep the original confirmed mode when the accessibility tree is rebuilding.
+// The exact two selector names are the only mode labels we accept.
+struct Selector {
+    window: isize,
+    root: UIElement,
+    button: UIElement,
+    mode: Mode,
+}
+fn choose_selector(matches: &[(Mode, bool)]) -> Option<usize> {
+    let visible = matches.iter().any(|(_, visible)| *visible);
+    let mut candidates = matches
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, on_screen))| !visible || *on_screen);
+    let (index, (mode, _)) = candidates.next()?;
+    candidates.all(|(_, (m, _))| m == mode).then_some(index)
+}
+fn selector(a: &UIAutomation) -> Option<Selector> {
+    let (window, _) = crate::lifecycle::window()?;
+    let root = a.element_from_handle(window.into()).ok()?;
     let named = |s: &str| a.create_property_condition(UIProperty::Name, s.into(), None);
     let names = a
         .create_or_condition(
@@ -29,11 +45,34 @@ fn selector(a: &UIAutomation) -> Option<(UIElement, UIElement)> {
             .ok()?,
         )
         .ok()?;
-    let button = root.find_first(TreeScope::Descendants, &condition).ok()?;
-    Some((root, button))
+    let mut buttons = root
+        .find_all(TreeScope::Descendants, &condition)
+        .ok()?
+        .into_iter()
+        .filter_map(|button| {
+            let mode = read(&button)?;
+            let visible = !button.is_offscreen().unwrap_or(true);
+            Some((button, mode, visible))
+        })
+        .collect::<Vec<_>>();
+    let choices = buttons
+        .iter()
+        .map(|(_, mode, visible)| (*mode, *visible))
+        .collect::<Vec<_>>();
+    let index = choose_selector(&choices)?;
+    let (button, mode, _) = buttons.swap_remove(index);
+    Some(Selector {
+        window,
+        root,
+        button,
+        mode,
+    })
 }
 fn read(button: &UIElement) -> Option<Mode> {
-    match button.get_name().ok()?.as_str() {
+    selected_mode(&button.get_name().ok()?)
+}
+fn selected_mode(label: &str) -> Option<Mode> {
+    match label {
         "Switch mode, current mode: ChatGPT" => Some(Mode::ChatGPT),
         "Switch mode, current mode: Codex" => Some(Mode::Codex),
         _ => None,
@@ -49,6 +88,45 @@ pub struct Info {
     pub busy: bool,
     pub typing: bool,
     pub idle: bool,
+    pub browser_action: Option<String>,
+}
+pub fn valid_model(label: &str) -> bool {
+    if !label.is_ascii() || label.len() > 48 {
+        return false;
+    }
+    let normalized = label.to_ascii_lowercase().replace(' ', "-");
+    let Some(version) = normalized
+        .strip_prefix("gpt-")
+        .or_else(|| normalized.strip_prefix("gpt"))
+        .or_else(|| normalized.strip_prefix('o'))
+    else {
+        return false;
+    };
+    let mut parts = version.split('-');
+    let number = parts.next().unwrap_or_default();
+    number
+        .split('.')
+        .all(|s| !s.is_empty() && s.len() <= 3 && s.bytes().all(|b| b.is_ascii_digit()))
+        && parts.all(|s| {
+            matches!(
+                s,
+                "mini"
+                    | "nano"
+                    | "pro"
+                    | "codex"
+                    | "thinking"
+                    | "instant"
+                    | "luna"
+                    | "astra"
+                    | "sol"
+            )
+        })
+}
+pub fn valid_effort(label: &str) -> bool {
+    matches!(
+        label.to_ascii_lowercase().as_str(),
+        "low" | "medium" | "high" | "extra high" | "xhigh" | "light"
+    )
 }
 fn controls(a: &UIAutomation, root: &UIElement) -> Vec<UIElement> {
     let Ok(condition) = a.create_property_condition(
@@ -99,11 +177,9 @@ fn metadata(a: &UIAutomation, buttons: &[UIElement]) -> Info {
                 })
             {
                 let candidate = fields.first().cloned().unwrap_or_default();
-                let has_model_shape = candidate.chars().any(|c| c.is_ascii_digit())
-                    && candidate.split_whitespace().count() <= 4;
-                if has_model_shape {
+                if valid_model(&candidate) {
                     info.model = Some(candidate);
-                    info.effort = fields.get(1).cloned();
+                    info.effort = fields.get(1).filter(|v| valid_effort(v)).cloned();
                 }
             }
         } else if class
@@ -136,11 +212,27 @@ fn editors(a: &UIAutomation, root: &UIElement) -> Vec<UIElement> {
         })
         .collect()
 }
-pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
+pub fn monitor(send: std::sync::mpsc::Sender<Option<(Mode, Info)>>) {
     let Ok(a) = UIAutomation::new() else { return };
     let mut delay = 200;
+    let mut next = None;
+    // Keep the last confirmed mode across transient UIA element replacement;
+    // the engine independently ends the desktop session when its window closes.
+    let mut last: Option<(Mode, Info)> = None;
     loop {
-        let Some((root, button)) = selector(&a) else {
+        let Some(Selector {
+            window,
+            root,
+            button,
+            mode,
+        }) = next.take().or_else(|| selector(&a))
+        else {
+            if crate::lifecycle::window().is_none()
+                && last.take().is_some()
+                && send.send(None).is_err()
+            {
+                return;
+            }
             std::thread::sleep(Duration::from_millis(delay));
             delay = (delay * 2).min(3000);
             continue;
@@ -172,24 +264,47 @@ pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
         });
         let typing_handler = UIEventHandler::from(cb);
         let mut bound = Vec::new();
-        let mut last = None;
         let mut buttons = Vec::new();
         let mut refresh = std::time::Instant::now();
-        let mut info = Info::default();
+        let mut probe_at = refresh + Duration::from_secs(2);
+        let mut fast_probe_at = refresh;
+        let mut info = last
+            .as_ref()
+            .filter(|(m, _)| *m == mode)
+            .map(|(_, info)| info.clone())
+            .unwrap_or_default();
+        if last.as_ref().map(|(m, _)| *m) != Some(mode) {
+            info = Info::default();
+            if send.send(Some((mode, info.clone()))).is_err() {
+                return;
+            }
+            last = Some((mode, info.clone()));
+        }
         let mut interval = 150;
         loop {
             let clock = std::time::Instant::now();
-            let Some(mode) = read(&button) else { break };
+            let observed = read(&button);
             let elapsed = clock.elapsed();
-            if last.as_ref().map(|(m, _)| *m) != Some(mode) {
-                info = Info::default();
-                if send.send((mode, info.clone())).is_err() {
-                    return;
+            // An old UIA object can remain readable with an obsolete name.
+            // Re-resolve the actual visible selector even when no event arrives.
+            if clock >= probe_at || (observed != Some(mode) && clock >= fast_probe_at) {
+                probe_at = clock + Duration::from_secs(2);
+                fast_probe_at = clock + Duration::from_millis(500);
+                if let Some(fresh) = selector(&a) {
+                    if fresh.window != window
+                        || fresh.mode != mode
+                        || observed != Some(fresh.mode)
+                        || !a.compare_elements(&button, &fresh.button).unwrap_or(false)
+                    {
+                        next = Some(fresh);
+                        break;
+                    }
+                } else if observed.is_none() {
+                    break;
                 }
-                refresh = std::time::Instant::now();
-                interval = 150;
             }
-            if refresh <= std::time::Instant::now() {
+            let controls_refreshed = refresh <= std::time::Instant::now();
+            if controls_refreshed {
                 for e in bound.drain(..) {
                     let _ = a.remove_automation_event_handler(
                         UIEventType::Text_TextChanged,
@@ -210,16 +325,16 @@ pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
                 buttons = controls(&a, &root);
                 refresh = std::time::Instant::now() + Duration::from_secs(12);
             }
-            if interval >= 400 || last.is_none() {
+            if interval >= 400 || controls_refreshed {
                 info = metadata(&a, &buttons);
                 info.typing = !info.busy
                     && typed
                         .lock()
                         .unwrap()
                         .is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-                info.read_ms = elapsed.as_millis() as u64
+                info.read_ms = elapsed.as_millis() as u64;
             }
-            if last.as_ref().is_none_or(|(m, i): &(Mode, Info)| {
+            if last.as_ref().is_none_or(|(m, i)| {
                 *m != mode
                     || i.model != info.model
                     || i.typing != info.typing
@@ -228,7 +343,7 @@ pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
                     || i.effort != info.effort
             }) {
                 last = Some((mode, info.clone()));
-                if send.send((mode, info.clone())).is_err() {
+                if send.send(Some((mode, info.clone()))).is_err() {
                     return;
                 }
             }
@@ -246,5 +361,62 @@ pub fn monitor(send: std::sync::mpsc::Sender<(Mode, Info)>) {
             );
         }
         let _ = a.remove_property_changed_event_handler(&button, &handler);
+    }
+}
+
+#[cfg(test)]
+mod selector_tests {
+    use super::*;
+    #[test]
+    fn current_selector_supersedes_origin() {
+        let chat = "Switch mode, current mode: ChatGPT";
+        let code = "Switch mode, current mode: Codex";
+        for origin in [chat, code] {
+            assert!(selected_mode(origin).is_some());
+            for (current, expected) in [(chat, Mode::ChatGPT), (code, Mode::Codex)] {
+                assert_eq!(selected_mode(current), Some(expected));
+            }
+        }
+        assert_eq!(selected_mode("unknown"), None);
+    }
+    #[test]
+    fn visible_selector_supersedes_stale_hidden_selector() {
+        assert_eq!(
+            choose_selector(&[(Mode::ChatGPT, false), (Mode::Codex, true)]),
+            Some(1)
+        );
+        assert_eq!(
+            choose_selector(&[(Mode::Codex, false), (Mode::ChatGPT, true)]),
+            Some(1)
+        );
+        assert_eq!(
+            choose_selector(&[(Mode::ChatGPT, true), (Mode::Codex, true)]),
+            None
+        );
+        assert_eq!(
+            choose_selector(&[(Mode::ChatGPT, false), (Mode::Codex, false)]),
+            None
+        );
+        assert_eq!(choose_selector(&[(Mode::Codex, false)]), Some(0));
+        assert_eq!(choose_selector(&[]), None);
+    }
+    #[test]
+    fn known_model_and_effort_labels() {
+        for label in [
+            "GPT-5.6 Luna",
+            "GPT-6.2 Astra",
+            "GPT-6.2 Sol",
+            "GPT-5.2",
+            "o3",
+        ] {
+            assert!(valid_model(label), "valid model: {label}");
+        }
+        for label in ["Light", "High", "Extra high"] {
+            assert!(valid_effort(label), "valid effort: {label}");
+        }
+        for label in ["my prompt", "GPT-5.6 Luna private text", "GPT-5.6/secret"] {
+            assert!(!valid_model(label));
+        }
+        assert!(!valid_effort("private text"));
     }
 }

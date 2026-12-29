@@ -1,40 +1,54 @@
 name: Windows CI
-
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
   workflow_dispatch:
-
+  workflow_call:
 permissions:
   contents: read
-
 jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up Rust
-        run: rustup update stable
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --locked --bins -- -D warnings
-      - name: Tests
-        run: cargo test --locked
-      - name: Release build
-        run: cargo build --locked --release
-      - name: Package
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify event commit
         shell: pwsh
         run: |
-          $out = New-Item -ItemType Directory -Force dist\OpenAIPresence-Rust
-          Copy-Item target\release\openai-presence.exe,target\release\openai-presence-watcher.exe $out
-          Copy-Item extension,artwork,README.md,LICENSE,THIRD-PARTY-NOTICES.md,install.ps1,uninstall.ps1 $out -Recurse -Force
-          Compress-Archive -Path "$out\*" -DestinationPath dist\OpenAIPresence-Rust-Windows.zip -Force
-          (Get-FileHash dist\OpenAIPresence-Rust-Windows.zip -Algorithm SHA256).Hash | Set-Content dist\SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Wrong commit' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $package = (cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json).packages[0]
+            if ($env:GITHUB_REF_NAME -cne "v$($package.version)") { throw 'Tag/version mismatch' }
+          }
+      - name: Verify browser privacy
+        run: node --test extension/detect.test.js
+      - name: Verify startup preference logic
+        shell: pwsh
+        run: ./packaging/startup.test.ps1
+      - name: Verify real Windows startup registration
+        shell: pwsh
+        run: |
+          ./packaging/startup.integration.ps1
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./packaging/startup.integration.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell startup integration failed' }
+      - name: Install Rust components
+        run: rustup component add rustfmt clippy
+      - name: Check, test, build, scan and package
+        shell: pwsh
+        env:
+          PRESENCE_SCAN_IDENTIFIERS: ${{ secrets.PRESENCE_SCAN_IDENTIFIERS }}
+        run: ./build-rust.ps1
+      - name: Verify installation, upgrade and removal
+        shell: pwsh
+        run: ./packaging/smoke.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: OpenAIPresence-Windows
+          name: Windows-${{ github.sha }}
+          if-no-files-found: error
           path: |
-            dist/OpenAIPresence-Rust-Windows.zip
+            dist/OpenAIPresence-Windows-Setup.exe
+            dist/OpenAIPresence-Windows-Portable.zip
             dist/SHA256SUMS.txt
